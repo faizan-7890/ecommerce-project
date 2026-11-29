@@ -42,10 +42,22 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+def get_allowed_origins() -> list[str]:
+    """Parse FRONTEND_URL and optional CORS_ORIGINS without trailing slashes."""
+    raw_sources = [os.getenv("FRONTEND_URL", "http://localhost:3000"), os.getenv("CORS_ORIGINS", "")]
+    origins: list[str] = []
+    for source in raw_sources:
+        for item in source.split(","):
+            cleaned = item.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+    return origins or ["http://localhost:3000"]
+
+
 # CORS configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.getenv("FRONTEND_URL", "http://localhost:3000")],
+    allow_origins=get_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
