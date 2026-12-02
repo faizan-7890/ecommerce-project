@@ -6,6 +6,7 @@ import { useToast } from '@/context/ToastContext';
 import { AdminCoupon } from '@/types';
 import { exportToCsv } from '@/lib/exportCsv';
 import { getErrorMessage } from '@/lib/errors';
+import { validateCouponForm, type ValidationErrors } from '@/lib/validation';
 
 const EMPTY_COUPON = {
   code: '',
@@ -21,6 +22,8 @@ export default function CouponsTab() {
   const [coupons, setCoupons] = useState<AdminCoupon[]>([]);
   const [loadingCoupons, setLoadingCoupons] = useState(true);
   const [newCoupon, setNewCoupon] = useState(EMPTY_COUPON);
+  const [formError, setFormError] = useState('');
+  const [formErrors, setFormErrors] = useState<ValidationErrors>({});
 
   const loadAllCoupons = useCallback(async () => {
     setLoadingCoupons(true);
@@ -41,23 +44,27 @@ export default function CouponsTab() {
 
   const handleCreateCouponSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCoupon.code || !newCoupon.discountValue) return;
+    setFormError('');
 
+    const validation = validateCouponForm(newCoupon);
+    if (!validation.valid) {
+      setFormErrors(validation.errors);
+      setFormError(validation.error);
+      addToast(validation.error, 'error');
+      return;
+    }
+
+    setFormErrors({});
     try {
-      await api.post('/coupons', {
-        code: newCoupon.code,
-        discountType: newCoupon.discountType,
-        discountValue: parseFloat(newCoupon.discountValue),
-        minOrderAmount: parseFloat(newCoupon.minOrderAmount),
-        usageLimit: newCoupon.usageLimit ? parseInt(newCoupon.usageLimit) : undefined,
-        expirationDate: newCoupon.expirationDate || undefined,
-      });
+      await api.post('/coupons', validation.data);
 
       addToast('Coupon created successfully!', 'success');
       setNewCoupon(EMPTY_COUPON);
       loadAllCoupons();
     } catch (err: unknown) {
-      addToast(getErrorMessage(err, 'Failed to create coupon'), 'error');
+      const message = getErrorMessage(err, 'Failed to create coupon');
+      setFormError(message);
+      addToast(message, 'error');
     }
   };
 
@@ -149,16 +156,24 @@ export default function CouponsTab() {
       <div className="rounded-2xl border border-slate-900 bg-slate-900/40 p-6 h-fit">
         <h3 className="text-lg font-bold text-white mb-4">Add Promo Coupon</h3>
         <form onSubmit={handleCreateCouponSubmit} className="space-y-4 text-xs font-semibold">
+          {formError && (
+            <p className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-red-400">
+              {formError}
+            </p>
+          )}
           <div>
             <label className="text-slate-400 block mb-1">Coupon Code</label>
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={50}
               placeholder="WINTER50"
               value={newCoupon.code}
               onChange={(e) => setNewCoupon({ ...newCoupon, code: e.target.value })}
               className="w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-slate-200 uppercase"
             />
+            {formErrors.code && <p className="mt-1 text-[11px] text-red-400">{formErrors.code}</p>}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -177,6 +192,8 @@ export default function CouponsTab() {
               <label className="text-slate-400 block mb-1">Value</label>
               <input
                 type="number"
+                min="0.01"
+                max={newCoupon.discountType === 'percentage' ? 100 : undefined}
                 step="0.01"
                 required
                 placeholder="10.00"
@@ -184,6 +201,9 @@ export default function CouponsTab() {
                 onChange={(e) => setNewCoupon({ ...newCoupon, discountValue: e.target.value })}
                 className="w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-slate-200"
               />
+              {formErrors.discountValue && (
+                <p className="mt-1 text-[11px] text-red-400">{formErrors.discountValue}</p>
+              )}
             </div>
           </div>
 
@@ -192,22 +212,31 @@ export default function CouponsTab() {
               <label className="text-slate-400 block mb-1">Min Order Amount ($)</label>
               <input
                 type="number"
+                min="0"
                 step="0.01"
                 placeholder="50.00"
                 value={newCoupon.minOrderAmount}
                 onChange={(e) => setNewCoupon({ ...newCoupon, minOrderAmount: e.target.value })}
                 className="w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-slate-200"
               />
+              {formErrors.minOrderAmount && (
+                <p className="mt-1 text-[11px] text-red-400">{formErrors.minOrderAmount}</p>
+              )}
             </div>
             <div>
               <label className="text-slate-400 block mb-1">Usage Limit</label>
               <input
                 type="number"
+                min="1"
+                step="1"
                 placeholder="100"
                 value={newCoupon.usageLimit}
                 onChange={(e) => setNewCoupon({ ...newCoupon, usageLimit: e.target.value })}
                 className="w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-slate-200"
               />
+              {formErrors.usageLimit && (
+                <p className="mt-1 text-[11px] text-red-400">{formErrors.usageLimit}</p>
+              )}
             </div>
           </div>
 

@@ -9,6 +9,7 @@ import { useUser } from '@clerk/nextjs';
 import { api } from '@/lib/api';
 import type { Address, Order } from '@/types';
 import { getErrorMessage } from '@/lib/errors';
+import { validateAddressForm, validateCouponCode, type ValidationErrors } from '@/lib/validation';
 
 interface AppliedCoupon {
   code: string;
@@ -93,6 +94,7 @@ export default function CheckoutPage() {
   const [loading, setLoading] = useState(false);
   const [addressLoading, setAddressLoading] = useState(true);
   const [error, setError] = useState('');
+  const [addressErrors, setAddressErrors] = useState<ValidationErrors>({});
 
   const loadAddresses = useCallback(async () => {
     try {
@@ -146,13 +148,18 @@ export default function CheckoutPage() {
     setCouponError('');
     setAppliedCoupon(null);
 
-    if (!couponCode) return;
+    const couponValidation = validateCouponCode(couponCode);
+    if (!couponValidation.valid) {
+      setCouponError(couponValidation.error);
+      return;
+    }
 
     try {
       const data = await api.post<CouponValidationResponse>('/coupons/validate', {
-        code: couponCode,
+        code: couponValidation.data,
         subtotal: cartSubtotal,
       });
+      setCouponCode(couponValidation.data);
       setAppliedCoupon({
         code: String(data.code),
         discountAmount: Number(data.discount_amount ?? data.discountAmount ?? 0),
@@ -166,25 +173,29 @@ export default function CheckoutPage() {
     e.preventDefault();
     setError('');
 
-    if (!fullName || !phoneNumber || !addressLine1 || !city || !state || !postalCode || !country) {
-      setError('Please fill in all address book fields');
+    const validation = validateAddressForm({
+      fullName,
+      phoneNumber,
+      addressLine1,
+      addressLine2,
+      city,
+      state,
+      postalCode,
+      country,
+      addressType: 'shipping',
+      isDefault: addresses.length === 0,
+    });
+
+    if (!validation.valid) {
+      setAddressErrors(validation.errors);
+      setError(validation.error);
       return;
     }
 
+    setAddressErrors({});
     setLoading(true);
     try {
-      const newAddr = await api.post<Address>('/users/addresses', {
-        fullName,
-        phoneNumber,
-        addressLine1,
-        addressLine2: addressLine2 || null,
-        city,
-        state,
-        postalCode,
-        country,
-        addressType: 'shipping',
-        isDefault: addresses.length === 0,
-      });
+      const newAddr = await api.post<Address>('/users/addresses', validation.data);
 
       setAddresses((prev) => [...prev, newAddr]);
       setSelectedAddressId(newAddr.id);
@@ -337,7 +348,12 @@ export default function CheckoutPage() {
                   <h2 className="text-lg font-bold text-white">Shipping Address</h2>
                   {addresses.length > 0 && (
                     <button
-                      onClick={() => setShowAddressForm(!showAddressForm)}
+                      type="button"
+                      onClick={() => {
+                        setShowAddressForm(!showAddressForm);
+                        setAddressErrors({});
+                        setError('');
+                      }}
                       className="text-xs font-bold text-violet-400 hover:text-violet-300"
                     >
                       {showAddressForm ? 'Select Saved Address' : 'Register New Address'}
@@ -356,20 +372,30 @@ export default function CheckoutPage() {
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={120}
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
                         />
+                        {addressErrors.fullName && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.fullName}</p>
+                        )}
                       </div>
                       <div>
                         <label className="text-xs font-bold text-slate-400">Phone Number</label>
                         <input
-                          type="text"
+                          type="tel"
                           required
+                          minLength={7}
+                          maxLength={20}
                           value={phoneNumber}
                           onChange={(e) => setPhoneNumber(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
                         />
+                        {addressErrors.phoneNumber && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.phoneNumber}</p>
+                        )}
                       </div>
                     </div>
 
@@ -378,16 +404,22 @@ export default function CheckoutPage() {
                       <input
                         type="text"
                         required
+                        minLength={1}
+                        maxLength={200}
                         value={addressLine1}
                         onChange={(e) => setAddressLine1(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
                       />
+                      {addressErrors.addressLine1 && (
+                        <p className="mt-1 text-[11px] text-red-400">{addressErrors.addressLine1}</p>
+                      )}
                     </div>
 
                     <div>
                       <label className="text-xs font-bold text-slate-400">Address Line 2 (Optional)</label>
                       <input
                         type="text"
+                        maxLength={200}
                         value={addressLine2}
                         onChange={(e) => setAddressLine2(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
@@ -400,40 +432,60 @@ export default function CheckoutPage() {
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={100}
                           value={city}
                           onChange={(e) => setCity(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
                         />
+                        {addressErrors.city && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.city}</p>
+                        )}
                       </div>
                       <div>
                         <label className="text-xs font-bold text-slate-400">State</label>
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={100}
                           value={state}
                           onChange={(e) => setState(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
                         />
+                        {addressErrors.state && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.state}</p>
+                        )}
                       </div>
                       <div>
                         <label className="text-xs font-bold text-slate-400">Zip Code</label>
                         <input
                           type="text"
                           required
+                          minLength={3}
+                          maxLength={20}
                           value={postalCode}
                           onChange={(e) => setPostalCode(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
                         />
+                        {addressErrors.postalCode && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.postalCode}</p>
+                        )}
                       </div>
                       <div>
                         <label className="text-xs font-bold text-slate-400">Country</label>
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={100}
                           value={country}
                           onChange={(e) => setCountry(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:outline-none"
                         />
+                        {addressErrors.country && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.country}</p>
+                        )}
                       </div>
                     </div>
 
@@ -573,12 +625,15 @@ export default function CheckoutPage() {
                   <div className="flex gap-2">
                     <input
                       type="text"
+                      minLength={1}
+                      maxLength={50}
                       placeholder="WELCOME10"
                       value={couponCode}
                       onChange={(e) => setCouponCode(e.target.value)}
                       className="flex-1 rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-xs focus:outline-none text-slate-200 uppercase"
                     />
                     <button
+                      type="button"
                       onClick={handleApplyCoupon}
                       className="rounded-lg bg-slate-800 hover:bg-slate-750 px-3 text-xs font-bold text-white"
                     >

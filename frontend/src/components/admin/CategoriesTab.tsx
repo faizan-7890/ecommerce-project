@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import { AdminCategory } from '@/types';
 import { getErrorMessage } from '@/lib/errors';
+import { validateCategoryForm } from '@/lib/validation';
 
 export default function CategoriesTab() {
   const { addToast } = useToast();
@@ -12,6 +13,7 @@ export default function CategoriesTab() {
   const [loadingCategories, setLoadingCategories] = useState(true);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryDesc, setNewCategoryDesc] = useState('');
+  const [formError, setFormError] = useState('');
 
   const loadCategories = useCallback(async () => {
     setLoadingCategories(true);
@@ -32,23 +34,29 @@ export default function CategoriesTab() {
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCategoryName) {
-      addToast('Please enter a category name', 'error');
+    setFormError('');
+
+    const validation = validateCategoryForm({
+      name: newCategoryName,
+      description: newCategoryDesc,
+    });
+    if (!validation.valid) {
+      setFormError(validation.error);
+      addToast(validation.error, 'error');
       return;
     }
 
     try {
-      await api.post('/categories', {
-        name: newCategoryName,
-        description: newCategoryDesc,
-      });
+      await api.post('/categories', validation.data);
 
       addToast('Category created successfully!', 'success');
       setNewCategoryName('');
       setNewCategoryDesc('');
       loadCategories();
     } catch (err: unknown) {
-      addToast(getErrorMessage(err, 'Failed to create category'), 'error');
+      const message = getErrorMessage(err, 'Failed to create category');
+      setFormError(message);
+      addToast(message, 'error');
     }
   };
 
@@ -108,11 +116,18 @@ export default function CategoriesTab() {
       <div className="rounded-2xl border border-slate-900 bg-slate-900/40 p-6 h-fit">
         <h3 className="text-lg font-bold text-white mb-4">Add New Category</h3>
         <form onSubmit={handleCreateCategory} className="space-y-4 text-sm">
+          {formError && (
+            <p className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+              {formError}
+            </p>
+          )}
           <div>
             <label className="text-xs font-semibold text-slate-400">Category Name</label>
             <input
               type="text"
               required
+              minLength={1}
+              maxLength={100}
               placeholder="Smartphones"
               value={newCategoryName}
               onChange={(e) => setNewCategoryName(e.target.value)}
@@ -122,6 +137,7 @@ export default function CategoriesTab() {
           <div>
             <label className="text-xs font-semibold text-slate-400">Description (Optional)</label>
             <textarea
+              maxLength={1000}
               placeholder="Latest handheld devices..."
               value={newCategoryDesc}
               onChange={(e) => setNewCategoryDesc(e.target.value)}

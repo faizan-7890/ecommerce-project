@@ -3,7 +3,8 @@ Products router — CRUD, variants, images.
 """
 import re
 import time
-from typing import Optional
+from decimal import Decimal
+from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload, selectinload
 from database import get_db
@@ -18,6 +19,12 @@ from schemas import (
 router = APIRouter(prefix="/api/products", tags=["Products"])
 
 
+def _reject_null_fields(update_data: dict, fields: tuple[str, ...]) -> None:
+    for field in fields:
+        if field in update_data and update_data[field] is None:
+            raise HTTPException(status_code=400, detail=f"{field} cannot be null")
+
+
 def slugify(text: str) -> str:
     text = text.lower().strip()
     text = re.sub(r"\s+", "-", text)
@@ -30,20 +37,24 @@ def slugify(text: str) -> str:
 # ─── List Products ───────────────────────────────────────────────────────────
 @router.get("", response_model=ProductListResponse)
 def list_products(
-    search: Optional[str] = None,
-    category_id: Optional[int] = Query(None, alias="categoryId"),
-    min_price: Optional[float] = Query(None, alias="minPrice"),
-    max_price: Optional[float] = Query(None, alias="maxPrice"),
-    sort_by: str = Query("createdAt", alias="sortBy"),
-    sort_order: str = Query("desc", alias="sortOrder"),
-    page: int = 1,
-    limit: int = 12,
+    search: Optional[str] = Query(None, max_length=200),
+    category_id: Optional[int] = Query(None, alias="categoryId", ge=1),
+    min_price: Optional[float] = Query(None, alias="minPrice", ge=0, allow_inf_nan=False),
+    max_price: Optional[float] = Query(None, alias="maxPrice", ge=0, allow_inf_nan=False),
+    sort_by: Literal["createdAt", "price"] = Query("createdAt", alias="sortBy"),
+    sort_order: Literal["asc", "desc"] = Query("desc", alias="sortOrder"),
+    page: int = Query(1, ge=1),
+    limit: int = Query(12, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(status_code=400, detail="minPrice cannot be greater than maxPrice")
+
     query = db.query(Product).filter(Product.status == "active")
 
-    if search:
-        like = f"%{search}%"
+    cleaned_search = search.strip() if search else None
+    if cleaned_search:
+        like = f"%{cleaned_search}%"
         query = query.filter(
             (Product.name.ilike(like)) |
             (Product.description.ilike(like)) |
@@ -132,7 +143,7 @@ def create_product(
     db: Session = Depends(get_db),
     user: User = Depends(require_admin),
 ):
-    slug = slugify(data.name)
+    slug = slugify(data.name) or f"product-{int(time.time())}"
     existing = db.query(Product).filter(Product.slug == slug).first()
     final_slug = f"{slug}-{int(time.time())}" if existing else slug
 
@@ -198,8 +209,21 @@ def update_product(
         raise HTTPException(status_code=404, detail="Product not found")
 
     update_data = data.model_dump(exclude_unset=True)
+    _reject_null_fields(
+        update_data,
+        (
+            "name", "description", "brand", "base_price",
+            "discount_price", "category_id", "low_stock_threshold", "status",
+        ),
+    )
+
+    new_base_price = Decimal(str(update_data.get("base_price", product.base_price)))
+    new_discount_price = Decimal(str(update_data.get("discount_price", product.discount_price)))
+    if new_discount_price > new_base_price:
+        raise HTTPException(status_code=400, detail="Discount price cannot exceed base price")
+
     if "name" in update_data:
-        new_slug = slugify(update_data["name"])
+        new_slug = slugify(update_data["name"]) or f"product-{product_id}-{int(time.time())}"
         # Check slug uniqueness (exclude the current product)
         slug_conflict = db.query(Product).filter(
             Product.slug == new_slug, Product.id != product_id
@@ -288,6 +312,7 @@ def update_variant(
         raise HTTPException(status_code=404, detail="Variant not found")
 
     update_data = data.model_dump(exclude_unset=True)
+    _reject_null_fields(update_data, ("sku", "stock"))
 
     if "sku" in update_data and update_data["sku"] != variant.sku:
         sku_exists = db.query(ProductVariant).filter(ProductVariant.sku == update_data["sku"]).first()

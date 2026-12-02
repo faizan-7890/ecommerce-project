@@ -44,6 +44,51 @@ describe('api client', () => {
     await expect(api.post('/cart/items', {})).rejects.toThrow('Input should be greater than 0');
   });
 
+  it('includes readable field names from FastAPI 422 loc and strips Value error prefix', async () => {
+    mockFetch(422, {
+      detail: [{ loc: ['body', 'phoneNumber'], msg: 'Value error, Enter a valid phone number' }],
+    });
+
+    await expect(api.post('/users/addresses', {})).rejects.toThrow(
+      'phoneNumber: Enter a valid phone number',
+    );
+  });
+
+  it('strips query/path loc prefixes and joins nested field paths', async () => {
+    mockFetch(422, {
+      detail: [{ loc: ['query', 'minPrice'], msg: 'Input should be greater than or equal to 0' }],
+    });
+    await expect(api.get('/products?minPrice=-1')).rejects.toThrow(
+      'minPrice: Input should be greater than or equal to 0',
+    );
+
+    mockFetch(422, {
+      detail: [{ loc: ['path', 'id'], msg: 'Input should be a valid integer' }],
+    });
+    await expect(api.get('/products/abc')).rejects.toThrow(
+      'id: Input should be a valid integer',
+    );
+
+    mockFetch(422, {
+      detail: [{ loc: ['body', 'variants', 0, 'sku'], msg: 'Field required' }],
+    });
+    await expect(api.post('/products', {})).rejects.toThrow('variants.0.sku: Field required');
+  });
+
+  it('formats 422 errors cleanly when loc has no field or is omitted', async () => {
+    mockFetch(422, {
+      detail: [{ loc: ['body'], msg: 'Value error, discountPrice must not exceed basePrice' }],
+    });
+    await expect(api.post('/products', {})).rejects.toThrow(
+      'discountPrice must not exceed basePrice',
+    );
+
+    mockFetch(422, {
+      detail: [{ msg: 'Field required' }],
+    });
+    await expect(api.post('/products', {})).rejects.toThrow('Field required');
+  });
+
   it('falls back to a generic message when the error body is not JSON', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>502</html>', { status: 502 })));
 

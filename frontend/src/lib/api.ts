@@ -41,6 +41,33 @@ async function parseJsonSafe(res: Response): Promise<unknown> {
   }
 }
 
+function formatValidationDetail(detailItem: unknown): string | undefined {
+  if (!detailItem || typeof detailItem !== 'object' || !('msg' in detailItem)) {
+    return undefined;
+  }
+
+  const { loc, msg } = detailItem as { loc?: unknown; msg: unknown };
+  const rawMsg = String(msg ?? '').trim();
+  if (!rawMsg) {
+    return undefined;
+  }
+
+  const cleanMsg = rawMsg.replace(/^Value error,\s*/, '').trim() || rawMsg;
+
+  if (Array.isArray(loc)) {
+    const fieldParts = loc
+      .filter((part, index) => !(index === 0 && (part === 'body' || part === 'query' || part === 'path')))
+      .map((part) => String(part).trim())
+      .filter(Boolean);
+
+    if (fieldParts.length > 0) {
+      return `${fieldParts.join('.')}: ${cleanMsg}`;
+    }
+  }
+
+  return cleanMsg;
+}
+
 const customFetch = async <T = unknown>(endpoint: string, options: RequestInit = {}): Promise<T> => {
   const url = `${API_BASE_URL}${endpoint}`;
   const headers = {
@@ -58,9 +85,7 @@ const customFetch = async <T = unknown>(endpoint: string, options: RequestInit =
 
   if (!res.ok) {
     const err = (await parseJsonSafe(res)) as { message?: string; detail?: unknown };
-    const detailMsg = Array.isArray(err.detail) && err.detail[0] && typeof err.detail[0] === 'object' && 'msg' in err.detail[0]
-      ? String((err.detail[0] as { msg: unknown }).msg)
-      : undefined;
+    const detailMsg = Array.isArray(err.detail) ? formatValidationDetail(err.detail[0]) : undefined;
     const detailMessage = typeof err.detail === 'string'
       ? err.detail
       : detailMsg;

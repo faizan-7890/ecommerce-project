@@ -1,7 +1,7 @@
 """
 Admin router — analytics dashboard, order management.
 """
-from typing import List, Optional
+from typing import List, Literal, Optional
 from decimal import Decimal
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -13,7 +13,7 @@ from models import (
     Order, OrderItem, Product, ProductVariant, Category, User, Coupon, CouponUsage,
     Payment, InventoryLog, AuditLog,
 )
-from schemas import OrderOut, OrderStatusUpdate, MessageResponse
+from schemas import ORDER_STATUS_LITERALS, OrderOut, OrderStatusUpdate, MessageResponse
 from services.inventory import restore_order_stock
 from services.order_notifications import notify_order_shipped
 
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/admin", tags=["Admin"])
 # ─── Dashboard Analytics ────────────────────────────────────────────────────
 @router.get("/stats")
 def get_dashboard(
-    range_type: str = Query("last30days", alias="rangeType"),
+    range_type: Literal["today", "last7days", "last30days", "thisyear", "custom"] = Query("last30days", alias="rangeType"),
     start_date: Optional[date] = Query(None, alias="startDate"),
     end_date: Optional[date] = Query(None, alias="endDate"),
     db: Session = Depends(get_db),
@@ -159,9 +159,9 @@ def get_dashboard(
 # ─── All Orders (Admin) ─────────────────────────────────────────────────────
 @router.get("/orders")
 def list_all_orders(
-    status: Optional[str] = None,
-    page: int = 1,
-    limit: int = 20,
+    status: Optional[ORDER_STATUS_LITERALS] = None,
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     user: User = Depends(require_admin),
 ):
@@ -227,6 +227,9 @@ def update_order_status(
     # Either dropdown in the admin panel can mark an order shipped; email only on the first one
     was_shipped = "shipped" in (order.order_status, order.shipment_status)
     update_data = data.model_dump(exclude_unset=True)
+    for field in ("order_status", "payment_status", "shipment_status"):
+        if field in update_data and update_data[field] is None:
+            raise HTTPException(status_code=400, detail=f"{field} cannot be null")
 
     # Handle cancellation with stock restore
     if update_data.get("order_status") == "cancelled" and not order.stock_restored:
