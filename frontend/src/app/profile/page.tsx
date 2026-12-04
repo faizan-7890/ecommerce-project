@@ -7,6 +7,8 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { useUser, UserProfile } from '@clerk/nextjs';
 import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/errors';
+import { validateAddressForm, type ValidationErrors } from '@/lib/validation';
 
 interface Address {
   id: number;
@@ -49,6 +51,7 @@ export default function ProfilePage() {
   // General Notification States
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
+  const [addressErrors, setAddressErrors] = useState<ValidationErrors>({});
 
   useEffect(() => {
     if (isLoaded && !isSignedIn) {
@@ -99,45 +102,54 @@ export default function ProfilePage() {
   // Add or Edit Address Submit Handler
   const handleAddressSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAddressLoading(true);
     setSuccess('');
     setError('');
 
-    const payload = {
+    const validation = validateAddressForm({
       fullName,
       phoneNumber,
       addressLine1,
-      addressLine2: addressLine2 || null,
+      addressLine2,
       city,
       state,
       postalCode,
       country,
       addressType,
       isDefault,
-    };
+    });
+
+    if (!validation.valid) {
+      setAddressErrors(validation.errors);
+      setError(validation.error);
+      return;
+    }
+
+    setAddressErrors({});
+    setAddressLoading(true);
 
     try {
       if (editingAddressId) {
         // Edit Address
-        await api.put(`/users/addresses/${editingAddressId}`, payload);
+        await api.put(`/users/addresses/${editingAddressId}`, validation.data);
         setSuccess('Address updated successfully!');
       } else {
         // Add Address
-        await api.post('/users/addresses', payload);
+        await api.post('/users/addresses', validation.data);
         setSuccess('New address card added!');
       }
 
       resetAddressForm();
       await loadAddresses();
     } catch (err: unknown) {
-      const errorObj = err instanceof Error ? err : new Error('Failed to process address card');
-      setError(errorObj.message);
+      setError(getErrorMessage(err, 'Failed to process address card'));
     } finally {
       setAddressLoading(false);
     }
   };
 
   const handleEditAddressClick = (addr: Address) => {
+    setAddressErrors({});
+    setError('');
     setEditingAddressId(addr.id);
     setFullName(addr.fullName);
     setPhoneNumber(addr.phoneNumber);
@@ -160,8 +172,7 @@ export default function ProfilePage() {
       setSuccess('Address deleted successfully.');
       await loadAddresses();
     } catch (err: unknown) {
-      const errorObj = err instanceof Error ? err : new Error('Failed to delete address card');
-      setError(errorObj.message);
+      setError(getErrorMessage(err, 'Failed to delete address card'));
     } finally {
       setAddressLoading(false);
     }
@@ -173,8 +184,7 @@ export default function ProfilePage() {
       await api.put(`/users/addresses/${addrId}`, { isDefault: true });
       await loadAddresses();
     } catch (err: unknown) {
-      const errorObj = err instanceof Error ? err : new Error('Failed to set default address');
-      setError(errorObj.message);
+      setError(getErrorMessage(err, 'Failed to set default address'));
     } finally {
       setAddressLoading(false);
     }
@@ -183,6 +193,7 @@ export default function ProfilePage() {
   const resetAddressForm = () => {
     setShowAddressForm(false);
     setEditingAddressId(null);
+    setAddressErrors({});
     setFullName('');
     setPhoneNumber('');
     setAddressLine1('');
@@ -211,6 +222,7 @@ export default function ProfilePage() {
                     setActiveTab('profile');
                     setError('');
                     setSuccess('');
+                    setAddressErrors({});
                   }}
                   className={`w-full text-left rounded-xl px-4 py-2.5 transition-all ${
                     activeTab === 'profile'
@@ -225,6 +237,7 @@ export default function ProfilePage() {
                     setActiveTab('addresses');
                     setError('');
                     setSuccess('');
+                    setAddressErrors({});
                   }}
                   className={`w-full text-left rounded-xl px-4 py-2.5 transition-all ${
                     activeTab === 'addresses'
@@ -298,20 +311,30 @@ export default function ProfilePage() {
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={120}
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
                         />
+                        {addressErrors.fullName && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.fullName}</p>
+                        )}
                       </div>
                       <div>
                         <label className="text-xs font-bold text-slate-400">Phone Number</label>
                         <input
-                          type="text"
+                          type="tel"
                           required
+                          minLength={7}
+                          maxLength={20}
                           value={phoneNumber}
                           onChange={(e) => setPhoneNumber(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
                         />
+                        {addressErrors.phoneNumber && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.phoneNumber}</p>
+                        )}
                       </div>
                     </div>
 
@@ -320,16 +343,22 @@ export default function ProfilePage() {
                       <input
                         type="text"
                         required
+                        minLength={1}
+                        maxLength={200}
                         value={addressLine1}
                         onChange={(e) => setAddressLine1(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
                       />
+                      {addressErrors.addressLine1 && (
+                        <p className="mt-1 text-[11px] text-red-400">{addressErrors.addressLine1}</p>
+                      )}
                     </div>
 
                     <div>
                       <label className="text-xs font-bold text-slate-400">Address Line 2 (Optional)</label>
                       <input
                         type="text"
+                        maxLength={200}
                         value={addressLine2}
                         onChange={(e) => setAddressLine2(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
@@ -342,40 +371,60 @@ export default function ProfilePage() {
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={100}
                           value={city}
                           onChange={(e) => setCity(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
                         />
+                        {addressErrors.city && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.city}</p>
+                        )}
                       </div>
                       <div className="col-span-1">
                         <label className="text-xs font-bold text-slate-400">State</label>
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={100}
                           value={state}
                           onChange={(e) => setState(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
                         />
+                        {addressErrors.state && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.state}</p>
+                        )}
                       </div>
                       <div className="col-span-1">
                         <label className="text-xs font-bold text-slate-400">Postal Code</label>
                         <input
                           type="text"
                           required
+                          minLength={3}
+                          maxLength={20}
                           value={postalCode}
                           onChange={(e) => setPostalCode(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
                         />
+                        {addressErrors.postalCode && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.postalCode}</p>
+                        )}
                       </div>
                       <div className="col-span-1">
                         <label className="text-xs font-bold text-slate-400">Country</label>
                         <input
                           type="text"
                           required
+                          minLength={1}
+                          maxLength={100}
                           value={country}
                           onChange={(e) => setCountry(e.target.value)}
                           className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-900 px-3 py-2 text-sm focus:outline-none text-slate-200"
                         />
+                        {addressErrors.country && (
+                          <p className="mt-1 text-[11px] text-red-400">{addressErrors.country}</p>
+                        )}
                       </div>
                     </div>
 
@@ -390,6 +439,9 @@ export default function ProfilePage() {
                           <option value="shipping">Shipping Address</option>
                           <option value="billing">Billing Address</option>
                         </select>
+                        {addressErrors.addressType && (
+                          <p className="text-[11px] text-red-400">{addressErrors.addressType}</p>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2">

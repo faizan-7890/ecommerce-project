@@ -15,6 +15,7 @@ import { FadeIn, MagneticButton, Pressable } from '@/components/motion';
 import { cn } from '@/lib/cn';
 import type { Product, ProductImage, ProductVariant, Review } from '@/types';
 import { getErrorMessage } from '@/lib/errors';
+import { validateQuantity, validateReviewForm } from '@/lib/validation';
 
 export default function ProductDetailPage() {
   const { id } = useParams();
@@ -32,7 +33,7 @@ export default function ProductDetailPage() {
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [selectedColor, setSelectedColor] = useState<string>('');
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState('1');
 
   // Reviews State
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -119,6 +120,13 @@ export default function ProductDetailPage() {
     // avoids stale variant identifiers after a size/color selection.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSelectedVariant(matched || null);
+    if (matched && matched.stock > 0) {
+      setQuantity((prev) => {
+        const parsed = Number(prev);
+        if (!Number.isInteger(parsed) || parsed < 1) return '1';
+        return String(Math.min(parsed, matched.stock));
+      });
+    }
   }, [selectedSize, selectedColor, product]);
 
   const handleAddToCart = async () => {
@@ -133,11 +141,17 @@ export default function ProductDetailPage() {
       return;
     }
 
+    const qtyValidation = validateQuantity(quantity, stockAvailable);
+    if (!qtyValidation.valid) {
+      addToast(qtyValidation.error, 'error');
+      return;
+    }
+
     setAdding(true);
     setSuccess(false);
     try {
       const variantId = selectedVariant ? selectedVariant.id : null;
-      await addToCart(product.id, variantId, quantity);
+      await addToCart(product.id, variantId, qtyValidation.data);
       setSuccess(true);
       setTimeout(() => setSuccess(false), 2000);
     } catch (err: unknown) {
@@ -154,11 +168,17 @@ export default function ProductDetailPage() {
     setReviewError('');
     setReviewSuccess('');
 
+    const reviewValidation = validateReviewForm({ rating, comment }, { requireComment: true });
+    if (!reviewValidation.valid) {
+      setReviewError(reviewValidation.error);
+      return;
+    }
+
     try {
       await api.post('/reviews', {
         productId: product.id,
-        rating,
-        comment,
+        rating: reviewValidation.data.rating,
+        comment: reviewValidation.data.comment,
       });
 
       setReviewSuccess('Thank you! Your review has been submitted.');
@@ -223,6 +243,8 @@ export default function ProductDetailPage() {
 
   // Enforce stock bounds
   const stockAvailable = selectedVariant?.stock ?? product.variants.reduce((sum, variant) => sum + variant.stock, 0);
+  const parsedQty = Number(quantity);
+  const currentQty = Number.isInteger(parsedQty) && parsedQty >= 1 ? parsedQty : 1;
 
   // Extract unique sizes and colors for variant selections
   const sizes = Array.from(new Set(product.variants.map((v) => v.size).filter((value): value is string => Boolean(value))));
@@ -432,23 +454,32 @@ export default function ProductDetailPage() {
                 <div className="mt-8 flex flex-col items-center gap-6 border-t border-border pt-8 sm:flex-row">
                   <div className="flex items-center rounded-xl border border-border bg-surface">
                     <Pressable
-                      onClick={() => setQuantity((q) => Math.max(q - 1, 1))}
-                      disabled={quantity <= 1}
+                      onClick={() => setQuantity(String(Math.max(currentQty - 1, 1)))}
+                      disabled={currentQty <= 1}
                       className="px-4 py-3 text-text-muted hover:text-text-main disabled:opacity-40"
                     >
                       -
                     </Pressable>
-                    <motion.span
-                      key={quantity}
-                      initial={{ scale: 0.85, opacity: 0.5 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      className="w-12 text-center text-sm font-bold text-text-main"
-                    >
-                      {quantity}
-                    </motion.span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={stockAvailable}
+                      step={1}
+                      aria-label="Quantity"
+                      value={quantity}
+                      onChange={(e) => setQuantity(e.target.value)}
+                      onBlur={() => {
+                        const parsed = Number(quantity);
+                        const clamped = Number.isInteger(parsed)
+                          ? Math.min(Math.max(parsed, 1), stockAvailable)
+                          : 1;
+                        setQuantity(String(clamped));
+                      }}
+                      className="w-12 bg-transparent text-center text-sm font-bold text-text-main focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    />
                     <Pressable
-                      onClick={() => setQuantity((q) => Math.min(q + 1, stockAvailable))}
-                      disabled={quantity >= stockAvailable}
+                      onClick={() => setQuantity(String(Math.min(currentQty + 1, stockAvailable)))}
+                      disabled={currentQty >= stockAvailable}
                       className="px-4 py-3 text-text-muted hover:text-text-main disabled:opacity-40"
                     >
                       +
@@ -496,8 +527,9 @@ export default function ProductDetailPage() {
                     <div>
                       <label className="text-xs font-bold uppercase tracking-wider text-text-muted block mb-2">Rating</label>
                       <select
+                        required
                         value={rating}
-                        onChange={(e) => setRating(parseInt(e.target.value))}
+                        onChange={(e) => setRating(parseInt(e.target.value, 10))}
                         className="w-full rounded-xl border border-border bg-bg-base px-3 py-2 text-sm text-text-main focus:outline-none"
                       >
                         <option value="5">5 Stars - Excellent</option>
@@ -512,6 +544,8 @@ export default function ProductDetailPage() {
                       <label className="text-xs font-bold uppercase tracking-wider text-text-muted block mb-2">Comment</label>
                       <textarea
                         required
+                        minLength={1}
+                        maxLength={2000}
                         placeholder="Share your experience with this product..."
                         value={comment}
                         onChange={(e) => setComment(e.target.value)}

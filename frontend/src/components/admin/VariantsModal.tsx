@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { useToast } from '@/context/ToastContext';
 import { Product, ProductVariant } from '@/types';
 import { getErrorMessage } from '@/lib/errors';
+import { validateVariantForm, type ValidationErrors } from '@/lib/validation';
 
 function createVariantSku(name: string): string {
   return `${name.substring(0, 3).toUpperCase()}-${Date.now().toString().slice(-4)}`;
@@ -24,20 +25,32 @@ export default function VariantsModal({ product, onClose }: VariantsModalProps) 
   const [variantSize, setVariantSize] = useState('');
   const [variantColor, setVariantColor] = useState('');
   const [variantMaterial, setVariantMaterial] = useState('');
+  const [formError, setFormError] = useState('');
+  const [formErrors, setFormErrors] = useState<ValidationErrors>({});
 
   const handleAddVariantSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!variantSku) return;
+    setFormError('');
 
+    const validation = validateVariantForm({
+      sku: variantSku,
+      stock: variantStock,
+      price: variantPrice,
+      size: variantSize,
+      color: variantColor,
+      material: variantMaterial,
+    });
+
+    if (!validation.valid) {
+      setFormErrors(validation.errors);
+      setFormError(validation.error);
+      addToast(validation.error, 'error');
+      return;
+    }
+
+    setFormErrors({});
     try {
-      await api.post(`/products/${variantModalProduct.id}/variants`, {
-        sku: variantSku,
-        price: variantPrice ? parseFloat(variantPrice) : undefined,
-        stock: parseInt(variantStock),
-        size: variantSize || undefined,
-        color: variantColor || undefined,
-        material: variantMaterial || undefined,
-      });
+      await api.post(`/products/${variantModalProduct.id}/variants`, validation.data);
 
       addToast('Variant successfully added!', 'success');
       // Reload product details inside modal
@@ -52,7 +65,9 @@ export default function VariantsModal({ product, onClose }: VariantsModalProps) 
       setVariantColor('');
       setVariantMaterial('');
     } catch (err: unknown) {
-      addToast(getErrorMessage(err, 'Failed to add variant'), 'error');
+      const message = getErrorMessage(err, 'Failed to add variant');
+      setFormError(message);
+      addToast(message, 'error');
     }
   };
 
@@ -111,26 +126,38 @@ export default function VariantsModal({ product, onClose }: VariantsModalProps) 
           <form onSubmit={handleAddVariantSubmit} className="space-y-4 text-xs font-semibold">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 border-b border-slate-850 pb-2 font-mono">Add Option</h4>
 
+            {formError && (
+              <p className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-red-400">
+                {formError}
+              </p>
+            )}
+
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="text-[10px] text-slate-400">SKU Code</label>
                 <input
                   type="text"
                   required
+                  minLength={1}
+                  maxLength={100}
                   value={variantSku}
                   onChange={(e) => setVariantSku(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-2.5 py-2 text-slate-200 font-mono"
                 />
+                {formErrors.sku && <p className="mt-1 text-[10px] text-red-400">{formErrors.sku}</p>}
               </div>
               <div>
                 <label className="text-[10px] text-slate-400">Stock Qty</label>
                 <input
                   type="number"
                   required
+                  min="0"
+                  step="1"
                   value={variantStock}
                   onChange={(e) => setVariantStock(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-850 bg-slate-950 px-2.5 py-2 text-slate-200"
                 />
+                {formErrors.stock && <p className="mt-1 text-[10px] text-red-400">{formErrors.stock}</p>}
               </div>
             </div>
 
@@ -139,6 +166,7 @@ export default function VariantsModal({ product, onClose }: VariantsModalProps) 
                 <label className="text-[10px] text-slate-400">Size</label>
                 <input
                   type="text"
+                  maxLength={50}
                   placeholder="M"
                   value={variantSize}
                   onChange={(e) => setVariantSize(e.target.value)}
@@ -149,6 +177,7 @@ export default function VariantsModal({ product, onClose }: VariantsModalProps) 
                 <label className="text-[10px] text-slate-400">Color</label>
                 <input
                   type="text"
+                  maxLength={50}
                   placeholder="Black"
                   value={variantColor}
                   onChange={(e) => setVariantColor(e.target.value)}
@@ -159,6 +188,7 @@ export default function VariantsModal({ product, onClose }: VariantsModalProps) 
                 <label className="text-[10px] text-slate-400">Material</label>
                 <input
                   type="text"
+                  maxLength={100}
                   placeholder="Leather"
                   value={variantMaterial}
                   onChange={(e) => setVariantMaterial(e.target.value)}
@@ -171,12 +201,14 @@ export default function VariantsModal({ product, onClose }: VariantsModalProps) 
               <label className="text-[10px] text-slate-400 block mb-1">Price Override (Optional)</label>
               <input
                 type="number"
+                min="0.01"
                 step="0.01"
                 placeholder="Leave blank to use base"
                 value={variantPrice}
                 onChange={(e) => setVariantPrice(e.target.value)}
                 className="w-full rounded-lg border border-slate-850 bg-slate-950 px-3 py-2 text-slate-200"
               />
+              {formErrors.price && <p className="mt-1 text-[10px] text-red-400">{formErrors.price}</p>}
             </div>
 
             <button

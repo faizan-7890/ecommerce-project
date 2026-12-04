@@ -12,6 +12,12 @@ from schemas import UserOut, UserUpdate, AddressCreate, AddressUpdate, AddressOu
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
 
+def _reject_null_fields(update_data: dict, fields: tuple[str, ...]) -> None:
+    for field in fields:
+        if field in update_data and update_data[field] is None:
+            raise HTTPException(status_code=400, detail=f"{field} cannot be null")
+
+
 @router.get("/profile", response_model=UserOut)
 def get_profile(user: User = Depends(get_current_user)):
     return user
@@ -24,6 +30,7 @@ def update_profile(
     user: User = Depends(get_current_user),
 ):
     update_data = data.model_dump(exclude_unset=True)
+    _reject_null_fields(update_data, ("name", "email"))
     for key, value in update_data.items():
         setattr(user, key, value)
     db.commit()
@@ -66,6 +73,13 @@ def update_address(
         raise HTTPException(status_code=404, detail="Address not found")
 
     update_data = data.model_dump(exclude_unset=True)
+    _reject_null_fields(
+        update_data,
+        (
+            "full_name", "phone_number", "address_line1", "city",
+            "state", "postal_code", "country", "address_type", "is_default",
+        ),
+    )
     if update_data.get("is_default"):
         addr_type = update_data.get("address_type", address.address_type)
         db.query(Address).filter(
